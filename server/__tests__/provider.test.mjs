@@ -313,3 +313,49 @@ test('AirwaveProvider parses public M3U feeds cleanly, skips DRM/Twitch, and ded
   assert.equal(existing?.logo, 'https://cdn.example.org/asianet-news.png');
   assert.equal(existing?.hasLogo, true);
 });
+
+test('ChannelService.getSquareIcon renders valid 192x192 PNG icons for Home Screen shortcuts', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vistra-icon-'));
+  try {
+    const cache = new CacheService(tmpDir);
+    await cache.writeCatalog({
+      cacheVersion: 3,
+      updatedAt: Date.now(),
+      source: 'Test',
+      stale: false,
+      channels: [
+        {
+          id: 'TestHome.in',
+          name: 'Test Home TV',
+          logo: '',
+          logoCandidates: [],
+          hasLogo: false,
+          country: 'India',
+          countryCode: 'IN',
+          countryFlag: '',
+          language: 'Malayalam',
+          languages: ['Malayalam'],
+          category: 'Entertainment',
+          categories: ['Entertainment'],
+          streamUrl: 'https://example.org/live.m3u8',
+          streams: [{ url: 'https://example.org/live.m3u8', labels: [], format: 'hls', requiresHeaders: false }],
+          isKerala: true,
+          isRecentlyAdded: false,
+          isLive: true,
+          isFavorite: false
+        }
+      ],
+      countries: [{ code: 'IN', name: 'India', flag: '', count: 1 }],
+      categories: [{ id: 'entertainment', name: 'Entertainment', count: 1 }],
+      languages: ['Malayalam']
+    });
+    const service = new ChannelService({ name: 'Test', async fetchCatalog() { throw new Error('unused'); } }, cache);
+    await service.init();
+    const icon192 = await service.getSquareIcon('TestHome.in', 192);
+    assert.ok(icon192 && icon192.length > 500);
+    // PNG magic header: 89 50 4E 47
+    assert.deepEqual([...icon192.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

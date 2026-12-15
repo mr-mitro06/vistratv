@@ -17,6 +17,7 @@ export class CacheService {
   private readonly cacheDir: string;
   private readonly logoDir: string;
   private readonly flagDir: string;
+  private readonly squareIconDir: string;
   private readonly catalogFile: string;
   private readonly negativeLogoTtlMs = 15 * 60 * 1000;
   private readonly assetTtlMs = 7 * 24 * 60 * 60 * 1000;
@@ -29,13 +30,15 @@ export class CacheService {
     this.cacheDir = baseDir;
     this.logoDir = path.join(baseDir, 'logos');
     this.flagDir = path.join(baseDir, 'flags');
+    this.squareIconDir = path.join(baseDir, 'square-icons');
     this.catalogFile = path.join(baseDir, 'channels-cache.json');
   }
 
   private async ensureDirs(): Promise<void> {
     await Promise.all([
       fs.mkdir(this.logoDir, { recursive: true }),
-      fs.mkdir(this.flagDir, { recursive: true })
+      fs.mkdir(this.flagDir, { recursive: true }),
+      fs.mkdir(this.squareIconDir, { recursive: true })
     ]);
   }
 
@@ -150,6 +153,25 @@ export class CacheService {
     await fs.writeFile(binPath, buffer);
   }
 
+  async readSquareIcon(channelId: string, size: number): Promise<Buffer | null> {
+    const key = `${this.getLogoKey(channelId)}-${size}`;
+    const binPath = path.join(this.squareIconDir, `${key}.png`);
+    try {
+      const stat = await fs.stat(binPath);
+      if (Date.now() - stat.mtimeMs > this.assetTtlMs) return null;
+      return await fs.readFile(binPath);
+    } catch {
+      return null;
+    }
+  }
+
+  async writeSquareIcon(channelId: string, size: number, buffer: Buffer): Promise<void> {
+    await this.ensureDirs();
+    const key = `${this.getLogoKey(channelId)}-${size}`;
+    const binPath = path.join(this.squareIconDir, `${key}.png`);
+    await fs.writeFile(binPath, buffer);
+  }
+
   async clearAll(): Promise<void> {
     this.failedLogos.clear();
     this.memoryLogos.clear();
@@ -157,5 +179,6 @@ export class CacheService {
     await fs.rm(this.catalogFile, { force: true });
     await fs.rm(this.logoDir, { recursive: true, force: true });
     await fs.rm(this.flagDir, { recursive: true, force: true });
+    await fs.rm(this.squareIconDir, { recursive: true, force: true });
   }
 }

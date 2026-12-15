@@ -1,4 +1,4 @@
-import { Copy, Heart, Play } from 'lucide-react';
+import { Copy, Heart, Play, SquarePlus } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Channel } from '../types/tv';
 import { getChannelThumbnail } from '../utils/thumbnails';
@@ -35,7 +35,7 @@ export function ChannelCard({
   onGridKeyDown,
   onDuplicate
 }: ChannelCardProps) {
-  const { isFavorite, toggleFavorite, playChannel } = useApp();
+  const { isFavorite, toggleFavorite, playChannel, openAddToHomeScreen } = useApp();
   const favored = isFavorite(channel.id);
   const thumbnailUrl = getChannelThumbnail(channel);
 
@@ -139,6 +139,18 @@ export function ChannelCard({
             <Copy className="w-3 h-3" />
           </button>
         )}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            openAddToHomeScreen(channel);
+          }}
+          title="Add to Home Screen"
+          aria-label={`Add ${channel.name} to Home Screen`}
+          className="w-7 h-7 rounded-full bg-black/55 backdrop-blur-md border border-white/[0.15] opacity-90 sm:opacity-0 sm:group-hover:opacity-100 flex items-center justify-center text-white/75 hover:text-white transition-all cursor-pointer"
+        >
+          <SquarePlus className="w-3.5 h-3.5" />
+        </button>
         <button
           type="button"
           data-tv-focusable="true"

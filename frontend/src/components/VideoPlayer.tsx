@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  SquarePlus,
   Volume2,
   VolumeX,
   X,
@@ -113,12 +114,14 @@ export function VideoPlayer({
   onSelectChannel,
   onPlaybackMetaChange
 }: VideoPlayerProps) {
-  const { settings, updateSettings, isFavorite, toggleFavorite, favorites, history } = useApp();
+  const { settings, updateSettings, isFavorite, toggleFavorite, favorites, history, openAddToHomeScreen } = useApp();
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const hideHudTimerRef = useRef<number | null>(null);
   const pointerOnHudRef = useRef(false);
+  const triedUrlsRef = useRef<Set<string>>(new Set());
+  const timeoutTriggeredForRef = useRef<string>('');
 
   const baseStreams = useMemo<StreamOption[]>(() => {
     const raw: StreamOption[] =
@@ -143,6 +146,7 @@ export function VideoPlayer({
   const [retryToken, setRetryToken] = useState(0);
   const [status, setStatus] = useState<PlayerStatus>('loading');
   const [bufferSeconds, setBufferSeconds] = useState(0);
+  const [autoSwitchNotice, setAutoSwitchNotice] = useState<string | null>(null);
   const [errorInfo, setErrorInfo] = useState<PlayerErrorInfo | null>(null);
   const [volume, setVolume] = useState(settings.defaultVolume);
   const [muted, setMuted] = useState(false);
@@ -167,6 +171,36 @@ export function VideoPlayer({
   const currentStream = streams[safeStreamIdx] || streams[0];
   const favored = isFavorite(channel.id);
   const menuOpen = sourceMenuOpen || settingsMenuOpen || guideOpen;
+  const timeoutSec = Math.max(15, Math.min(180, settings.streamTimeoutSec || 60));
+
+  const triggerManualRetry = useCallback(() => {
+    triedUrlsRef.current.clear();
+    timeoutTriggeredForRef.current = '';
+    setAutoSwitchNotice(null);
+    setRetryToken((t) => t + 1);
+  }, []);
+
+  const findNextUntriedSourceIndex = useCallback(
+    (excludeIdx: number): number => {
+      const currentUrl = streams[excludeIdx]?.url;
+      if (currentUrl) triedUrlsRef.current.add(currentUrl);
+      for (let offset = 1; offset < streams.length; offset++) {
+        const candidateIdx = (excludeIdx + offset) % streams.length;
+        const candidateUrl = streams[candidateIdx]?.url;
+        if (candidateUrl && !triedUrlsRef.current.has(candidateUrl)) {
+          return candidateIdx;
+        }
+      }
+      return -1;
+    },
+    [streams]
+  );
+
+  const hasUntriedSource = useMemo(() => {
+    if (streams.length <= 1) return false;
+    const currentUrl = streams[safeStreamIdx]?.url;
+    return streams.some((s, idx) => idx !== safeStreamIdx && s.url !== currentUrl && !triedUrlsRef.current.has(s.url));
+  }, [streams, safeStreamIdx]);
 
   const clearHideTimer = useCallback(() => {
     if (hideHudTimerRef.current) {
@@ -248,6 +282,12 @@ export function VideoPlayer({
   }, [guideLocalSource, guideRemoteResults, guideQuery]);
 
   useEffect(() => {
+    if (!autoSwitchNotice) return;
+    const t = window.setTimeout(() => setAutoSwitchNotice(null), 4500);
+    return () => window.clearTimeout(t);
+  }, [autoSwitchNotice]);
+
+  useEffect(() => {
     if (status !== 'loading') {
       setBufferSeconds(0);
       return;
@@ -256,6 +296,47 @@ export function VideoPlayer({
     const id = window.setInterval(() => setBufferSeconds((s) => s + 1), 1000);
     return () => window.clearInterval(id);
   }, [status, channel.id, safeStreamIdx, retryToken]);
+
+  // Automatic unresponsive stream watchdog: wait configured timeout (default 60s, 1-2 min), then switch source cleanly
+  useEffect(() => {
+    if (status !== 'loading' || bufferSeconds < timeoutSec) return;
+    const attemptKey = `${channel.id}:${safeStreamIdx}:${retryToken}`;
+    if (timeoutTriggeredForRef.current === attemptKey) return;
+    timeoutTriggeredForRef.current = attemptKey;
+
+    if (currentStream?.url) {
+      void reportStreamHealth(channel.id, currentStream.url).catch(() => undefined);
+    }
+
+    if (settings.autoFallbackStream) {
+      const nextIdx = findNextUntriedSourceIndex(safeStreamIdx);
+      if (nextIdx !== -1) {
+        setAutoSwitchNotice(
+          `Source ${safeStreamIdx + 1} unresponsive (${timeoutSec}s) · Switched to Source ${nextIdx + 1}/${streams.length}`
+        );
+        setStreamIdx(nextIdx);
+        return;
+      }
+    }
+
+    setStatus('error');
+    setErrorInfo({
+      title: 'Channel Stream Not Responding',
+      detail: `Waited ${timeoutSec}s without receiving playable video from ${channel.name}. Retry or pick another channel below.`
+    });
+  }, [
+    status,
+    bufferSeconds,
+    timeoutSec,
+    channel.id,
+    channel.name,
+    currentStream?.url,
+    safeStreamIdx,
+    retryToken,
+    settings.autoFallbackStream,
+    streams.length,
+    findNextUntriedSourceIndex
+  ]);
 
   // Report playback state to parent (used for Wi-Fi Remote two-way sync)
   useEffect(() => {
@@ -281,6 +362,9 @@ export function VideoPlayer({
 
   // Reset per-channel state
   useEffect(() => {
+    triedUrlsRef.current.clear();
+    timeoutTriggeredForRef.current = '';
+    setAutoSwitchNotice(null);
     setStreamIdx(0);
     setRetryToken(0);
     setBoostedStreams(null);
@@ -510,7 +594,7 @@ export function VideoPlayer({
           void toggleFullscreen();
           break;
         case 'retry':
-          setRetryToken((t) => t + 1);
+          triggerManualRetry();
           break;
         case 'back':
           onClose();
@@ -607,9 +691,15 @@ export function VideoPlayer({
     const handleFailure = (info: PlayerErrorInfo) => {
       if (disposed) return;
       void reportStreamHealth(channel.id, streamUrl).catch(() => undefined);
-      if (settings.autoFallbackStream && safeStreamIdx + 1 < streams.length) {
-        setStreamIdx((idx) => idx + 1);
-        return;
+      if (settings.autoFallbackStream) {
+        const nextIdx = findNextUntriedSourceIndex(safeStreamIdx);
+        if (nextIdx !== -1) {
+          setAutoSwitchNotice(
+            `Source ${safeStreamIdx + 1} unavailable · Switched to Source ${nextIdx + 1}/${streams.length}`
+          );
+          setStreamIdx(nextIdx);
+          return;
+        }
       }
       setStatus('error');
       setErrorInfo(info);
@@ -999,13 +1089,15 @@ export function VideoPlayer({
                   {channel.name}
                 </h3>
                 <p className="text-xs text-white/65">
-                  {bufferSeconds >= 4
-                    ? 'Taking a moment to lock stream · Try 2 Mbps mode or switch source below'
-                    : settings.streamMode === 'low_data'
-                      ? 'Connecting via 2 Mbps Low Internet stabilizer…'
-                      : settings.streamMode === 'booster'
-                        ? 'Connecting via Network Booster fastest stream…'
-                        : 'Establishing adaptive live stream…'}
+                  {settings.autoFallbackStream && hasUntriedSource
+                    ? `Auto-switching to backup source in ${Math.max(1, timeoutSec - bufferSeconds)}s if unresponsive`
+                    : bufferSeconds >= 4
+                      ? 'Taking a moment to lock stream · Try 2 Mbps mode or reconnect below'
+                      : settings.streamMode === 'low_data'
+                        ? 'Connecting via 2 Mbps Low Internet stabilizer…'
+                        : settings.streamMode === 'booster'
+                          ? 'Connecting via Network Booster fastest stream…'
+                          : 'Establishing adaptive live stream…'}
                 </p>
               </div>
 
@@ -1040,7 +1132,7 @@ export function VideoPlayer({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setRetryToken((t) => t + 1)}
+                    onClick={triggerManualRetry}
                     className="px-3.5 py-2 rounded-full glass-pill-idle text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
@@ -1061,6 +1153,13 @@ export function VideoPlayer({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Auto-Switch Source Toast */}
+      {autoSwitchNotice && (
+        <div className="fixed top-18 md:top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full liquid-glass-elevated text-white text-xs font-medium pointer-events-none">
+          {autoSwitchNotice}
         </div>
       )}
 
@@ -1106,7 +1205,7 @@ export function VideoPlayer({
               <button
                 type="button"
                 data-tv-focusable="true"
-                onClick={() => setRetryToken((t) => t + 1)}
+                onClick={triggerManualRetry}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white text-[#0B0D12] text-xs md:text-sm font-semibold cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />
@@ -1117,7 +1216,11 @@ export function VideoPlayer({
                 <button
                   type="button"
                   data-tv-focusable="true"
-                  onClick={() => setStreamIdx((i) => (i + 1) % streams.length)}
+                  onClick={() => {
+                    triedUrlsRef.current.clear();
+                    timeoutTriggeredForRef.current = '';
+                    setStreamIdx((i) => (i + 1) % streams.length);
+                  }}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-full liquid-glass text-white text-xs md:text-sm font-semibold cursor-pointer"
                 >
                   <Layers className="w-4 h-4" />
@@ -1287,6 +1390,16 @@ export function VideoPlayer({
 
           <button
             type="button"
+            onClick={() => openAddToHomeScreen(channel)}
+            aria-label={`Add ${channel.name} to Home Screen`}
+            title="Add Channel to Home Screen"
+            className="w-8 h-8 rounded-full flex items-center justify-center border pill-capsule text-white/80 hover:text-white transition-colors cursor-pointer"
+          >
+            <SquarePlus className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setSourceMenuOpen(false);
               setGuideOpen(false);
@@ -1338,6 +1451,8 @@ export function VideoPlayer({
                         key={s.url}
                         type="button"
                         onClick={() => {
+                          triedUrlsRef.current.clear();
+                          timeoutTriggeredForRef.current = '';
                           setStreamIdx(idx);
                           setSourceMenuOpen(false);
                           pokeHud();
@@ -1535,24 +1650,53 @@ export function VideoPlayer({
               )}
             </div>
 
-            {/* Auto-Fallback toggle */}
-            <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.1]">
-              <span className="text-xs text-white/80">Auto-switch source on error</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.autoFallbackStream}
-                onClick={() => updateSettings({ autoFallbackStream: !settings.autoFallbackStream })}
-                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${
-                  settings.autoFallbackStream ? 'bg-white' : 'bg-white/20'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
-                    settings.autoFallbackStream ? 'translate-x-4.5 bg-[#0B0D12]' : 'translate-x-1 bg-white'
+            {/* Auto-Fallback toggle & unresponsive timeout */}
+            <div className="space-y-2.5 pt-2 border-t border-white/[0.1]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-white/80">Auto-switch unresponsive source</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.autoFallbackStream}
+                  onClick={() => updateSettings({ autoFallbackStream: !settings.autoFallbackStream })}
+                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${
+                    settings.autoFallbackStream ? 'bg-white' : 'bg-white/20'
                   }`}
-                />
-              </button>
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                      settings.autoFallbackStream ? 'translate-x-4.5 bg-[#0B0D12]' : 'translate-x-1 bg-white'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {settings.autoFallbackStream && (
+                <div className="space-y-1">
+                  <div className="text-[11px] text-white/55">Wait before auto-switch</div>
+                  <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.06]">
+                    {[
+                      { label: '30s', sec: 30 },
+                      { label: '1m', sec: 60 },
+                      { label: '90s', sec: 90 },
+                      { label: '2m', sec: 120 }
+                    ].map((opt) => (
+                      <button
+                        key={opt.sec}
+                        type="button"
+                        onClick={() => updateSettings({ streamTimeoutSec: opt.sec })}
+                        className={`py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                          settings.streamTimeoutSec === opt.sec
+                            ? 'bg-white text-[#0B0D12]'
+                            : 'text-white/70 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </motion.aside>
         )}
@@ -1696,7 +1840,7 @@ export function VideoPlayer({
 
         <button
           type="button"
-          onClick={() => setRetryToken((t) => t + 1)}
+          onClick={triggerManualRetry}
           aria-label="Retry stream"
           title="Retry Stream"
           className="w-8 h-8 rounded-full hover:bg-white/[0.12] text-white/80 hover:text-white flex items-center justify-center cursor-pointer"

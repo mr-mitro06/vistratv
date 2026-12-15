@@ -1,5 +1,7 @@
 import { Baby, Loader2, Trophy } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { AddToHomeScreenModal } from './components/AddToHomeScreenModal';
+import { InstallAppModal } from './components/InstallAppModal';
 import { Navbar } from './components/Navbar';
 import { PhoneRemoteView } from './components/PhoneRemoteView';
 import { RemotePairingModal } from './components/RemotePairingModal';
@@ -110,6 +112,10 @@ function AppShell() {
     playChannel,
     closePlayer,
     switchPlayerChannel,
+    homeScreenChannel,
+    closeAddToHomeScreen,
+    installModalOpen,
+    setInstallModalOpen,
     settings,
     updateSettings
   } = useApp();
@@ -129,8 +135,21 @@ function AppShell() {
   });
 
   useTVNavigation({
-    disabled: Boolean(player) || remoteModalOpen || phoneRemoteMode,
+    disabled:
+      Boolean(player) ||
+      remoteModalOpen ||
+      phoneRemoteMode ||
+      Boolean(homeScreenChannel) ||
+      installModalOpen,
     onBack: () => {
+      if (homeScreenChannel) {
+        closeAddToHomeScreen();
+        return;
+      }
+      if (installModalOpen) {
+        setInstallModalOpen(false);
+        return;
+      }
       if (remoteModalOpen) {
         setRemoteModalOpen(false);
         return;
@@ -543,6 +562,12 @@ function AppShell() {
           />
         </Suspense>
       )}
+
+      {homeScreenChannel && (
+        <AddToHomeScreenModal channel={homeScreenChannel} onClose={closeAddToHomeScreen} />
+      )}
+
+      {installModalOpen && <InstallAppModal onClose={() => setInstallModalOpen(false)} />}
     </div>
   );
 }

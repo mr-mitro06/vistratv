@@ -2,9 +2,11 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { clearFailedLogoCache } from '../components/ChannelLogo';
 import {
   clearServerCache,
+  fetchChannelDetails,
   fetchHealth,
   refreshCatalog
 } from '../services/api';
+import { restoreDefaultManifestMetadata } from '../utils/pwa';
 import {
   loadFavorites,
   loadHistory,
@@ -21,6 +23,11 @@ import type {
   NavPage,
   RecentWatchItem
 } from '../types/tv';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
 
 interface PlayerState {
   channel: Channel;
@@ -48,6 +55,14 @@ interface AppContextValue {
   playChannel: (channel: Channel, playlist?: Channel[]) => void;
   closePlayer: () => void;
   switchPlayerChannel: (channel: Channel) => void;
+  homeScreenChannel: Channel | null;
+  openAddToHomeScreen: (channel: Channel) => void;
+  closeAddToHomeScreen: () => void;
+  canNativeInstall: boolean;
+  isStandalone: boolean;
+  installModalOpen: boolean;
+  setInstallModalOpen: (open: boolean) => void;
+  promptNativeInstall: () => Promise<'accepted' | 'dismissed' | 'unavailable'>;
   health: HealthStatus | null;
   refreshHealth: () => Promise<void>;
   triggerCatalogRefresh: () => Promise<void>;
@@ -73,7 +88,9 @@ function buildDefaultLiveFilters(settings: AppSettings): LiveFilterState {
 function isUnknownRoutePath(): boolean {
   if (typeof window === 'undefined') return false;
   const p = window.location.pathname;
-  return p !== '' && p !== '/' && p !== '/index.html';
+  if (p === '' || p === '/' || p === '/index.html') return false;
+  if (p.startsWith('/channel/') && p.length > '/channel/'.length) return false;
+  return true;
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -87,6 +104,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     buildDefaultLiveFilters(loadSettings())
   );
   const [player, setPlayer] = useState<PlayerState | null>(null);
+  const [homeScreenChannel, setHomeScreenChannel] = useState<Channel | null>(null);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isStandalone, setIsStandalone] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      (window.navigator as { standalone?: boolean }).standalone === true
+    );
+  });
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [catalogVersion, setCatalogVersion] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -106,10 +133,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('offline', onOffline);
     const onPopState = () => setIsNotFound(isUnknownRoutePath());
     window.addEventListener('popstate', onPopState);
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setIsStandalone(true);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
     };
   }, []);
 
@@ -132,6 +173,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const navigate = useCallback((target: NavPage, filters?: Partial<LiveFilterState>) => {
     setIsNotFound(false);
+    restoreDefaultManifestMetadata();
     if (typeof window !== 'undefined' && window.location.pathname !== '/') {
       window.history.replaceState({}, '', `/${window.location.search}`);
     }
@@ -243,7 +285,69 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const closePlayer = useCallback(() => {
     setPlayer(null);
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/channel/')) {
+      window.history.replaceState({}, '', '/');
+      restoreDefaultManifestMetadata();
+    }
   }, []);
+
+  const openAddToHomeScreen = useCallback((channel: Channel) => {
+    setHomeScreenChannel(channel);
+  }, []);
+
+  const closeAddToHomeScreen = useCallback(() => {
+    setHomeScreenChannel(null);
+  }, []);
+
+  const promptNativeInstall = useCallback(async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
+    if (!deferredInstallPrompt) return 'unavailable';
+    try {
+      await deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        setDeferredInstallPrompt(null);
+      }
+      return choice.outcome;
+    } catch {
+      return 'unavailable';
+    }
+  }, [deferredInstallPrompt]);
+
+  // Handle shortcut launches (?page=live|malayalam|sports or /channel/:id) cleanly
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const pageParam = params.get('page');
+    if (pageParam === 'live') {
+      navigate('live');
+    } else if (pageParam === 'malayalam') {
+      navigate('live', { country: 'IN', kerala: true, language: 'Malayalam' });
+    } else if (pageParam === 'sports') {
+      navigate('sports');
+    }
+
+    const path = window.location.pathname;
+    let channelId: string | null = null;
+    if (path.startsWith('/channel/') && path.length > '/channel/'.length) {
+      try {
+        channelId = decodeURIComponent(path.slice('/channel/'.length).replace(/\/+$/, ''));
+      } catch {
+        channelId = path.slice('/channel/'.length);
+      }
+    } else if (params.get('channel')) {
+      channelId = params.get('channel');
+    }
+
+    if (channelId) {
+      void fetchChannelDetails(channelId)
+        .then(({ channel, suggestions }) => {
+          playChannel(channel, [channel, ...suggestions]);
+        })
+        .catch(() => {
+          setIsNotFound(true);
+        });
+    }
+  }, [navigate, playChannel]);
 
   const triggerCatalogRefresh = useCallback(async () => {
     setIsSyncing(true);
@@ -291,6 +395,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     playChannel,
     closePlayer,
     switchPlayerChannel,
+    homeScreenChannel,
+    openAddToHomeScreen,
+    closeAddToHomeScreen,
+    canNativeInstall: Boolean(deferredInstallPrompt),
+    isStandalone,
+    installModalOpen,
+    setInstallModalOpen,
+    promptNativeInstall,
     health,
     refreshHealth,
     triggerCatalogRefresh,

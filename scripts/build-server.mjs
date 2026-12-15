@@ -15,7 +15,7 @@ await build({
   banner: {
     js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);"
   },
-  external: ['express', 'compression']
+  external: ['express', 'compression', 'sharp']
 });
 
 console.log('Server bundle built: dist/server/index.js');

@@ -1,6 +1,7 @@
 import {
   CheckCircle2,
   Database,
+  Download,
   Droplets,
   Gauge,
   Heart,
@@ -10,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Sliders,
+  Smartphone,
   Trash2,
   Volume2,
   Zap
@@ -78,7 +80,10 @@ export function SettingsPage() {
     clearHistory,
     favorites,
     history,
-    isSyncing
+    isSyncing,
+    canNativeInstall,
+    isStandalone,
+    setInstallModalOpen
   } = useApp();
   const { countries, categories } = useCatalog();
   const [notice, setNotice] = useState<string | null>(null);
@@ -167,6 +172,41 @@ export function SettingsPage() {
           <span>{notice}</span>
         </div>
       )}
+
+      {/* Install App & Home Screen Shortcuts */}
+      <section className="p-5 md:p-6 rounded-2xl liquid-glass space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Smartphone className="w-4 h-4 text-white/80" />
+            <div>
+              <h2 className="font-display text-base md:text-lg font-bold text-white">
+                Install VISTRA TV &amp; Home Screen Shortcuts
+              </h2>
+              <p className="text-xs text-white/60 mt-0.5">
+                Install as a Chrome / Edge / Mobile PWA, or pin individual channels with their channel icon and name.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-tv-focusable="true"
+            onClick={() => setInstallModalOpen(true)}
+            className={`px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+              canNativeInstall && !isStandalone ? 'glass-pill-active' : 'glass-pill-idle'
+            }`}
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>
+              {isStandalone
+                ? 'Installed Standalone'
+                : canNativeInstall
+                  ? 'Install on Device'
+                  : 'Install App Guide'}
+            </span>
+          </button>
+        </div>
+      </section>
 
       {/* Theme Selection */}
       <section className="p-5 md:p-6 rounded-2xl liquid-glass space-y-4">
@@ -278,6 +318,37 @@ export function SettingsPage() {
         </div>
 
         <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs font-medium text-white/70">
+            <span>Auto-Switch Source Wait Timeout</span>
+            <span className="text-white">
+              {settings.streamTimeoutSec >= 60
+                ? `${settings.streamTimeoutSec / 60} min`
+                : `${settings.streamTimeoutSec}s`}
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-2">
+            {[
+              { label: '30 seconds', sec: 30 },
+              { label: '1 minute', sec: 60 },
+              { label: '90 seconds', sec: 90 },
+              { label: '2 minutes', sec: 120 }
+            ].map((opt) => (
+              <button
+                key={opt.sec}
+                type="button"
+                data-tv-focusable="true"
+                onClick={() => updateSettings({ streamTimeoutSec: opt.sec })}
+                className={`py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                  settings.streamTimeoutSec === opt.sec ? 'glass-pill-active' : 'glass-pill-idle'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
           <div className="flex items-center justify-between text-sm">
             <span className="text-white font-medium">Default Volume</span>
             <span className="text-white/80 font-semibold">
@@ -310,8 +381,8 @@ export function SettingsPage() {
               },
               {
                 key: 'autoFallbackStream',
-                label: 'Auto-Try Alternate Stream',
-                desc: 'Switch to backup broadcast source if primary fails'
+                label: 'Auto-Switch Unresponsive Source',
+                desc: 'Automatically switch to next source if stream errors or hangs'
               },
               {
                 key: 'boostFavorites',

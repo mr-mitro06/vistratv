@@ -125,6 +125,7 @@ export interface AppSettings {
   defaultVolume: number;
   preferHd: boolean;
   autoFallbackStream: boolean;
+  streamTimeoutSec: number;
   boostFavorites: boolean;
   streamMode: StreamMode;
   autoHideHud: boolean;

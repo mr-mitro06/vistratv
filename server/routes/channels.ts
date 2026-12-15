@@ -249,6 +249,75 @@ export function createChannelsRouter(channelService: ChannelService): Router {
     }
   });
 
+  router.get('/channels/:id/icon.png', async (req, res) => {
+    try {
+      const id = decodeURIComponent(req.params.id);
+      const rawSize = Number(req.query.size || 192);
+      const png = await channelService.getSquareIcon(id, rawSize);
+      if (!png) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(png);
+    } catch {
+      res.status(404).end();
+    }
+  });
+
+  router.get('/channels/:id/manifest.webmanifest', async (req, res) => {
+    try {
+      await channelService.ensureLoaded();
+      const id = decodeURIComponent(req.params.id);
+      const channel = channelService.getChannelById(id);
+      if (!channel) {
+        res.status(404).json({ error: 'Channel not found' });
+        return;
+      }
+      const encId = encodeURIComponent(channel.id);
+      const shortName =
+        channel.name.length <= 24 ? channel.name : channel.name.slice(0, 23).trim();
+
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.json({
+        id: `/channel/${encId}`,
+        name: channel.name,
+        short_name: shortName,
+        description: `Watch ${channel.name} live on VISTRA TV`,
+        start_url: `/channel/${encId}`,
+        scope: '/',
+        display: 'standalone',
+        orientation: 'any',
+        background_color: '#0d1016',
+        theme_color: '#0d1016',
+        icons: [
+          {
+            src: `/api/channels/${encId}/icon.png?size=192`,
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: `/api/channels/${encId}/icon.png?size=512`,
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: `/api/channels/${encId}/icon.png?size=512`,
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable'
+          }
+        ]
+      });
+    } catch {
+      res.status(503).json({ error: 'Manifest unavailable' });
+    }
+  });
+
   router.get('/channels/:id', async (req, res) => {
     try {
       await channelService.ensureLoaded();

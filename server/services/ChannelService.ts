@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import sharp from 'sharp';
 import { CustomSourceProvider } from '../providers/CustomSourceProvider.ts';
 import { findTvLogoCandidates } from '../providers/TVLogosProvider.ts';
 import type {
@@ -627,6 +628,86 @@ export class ChannelService {
     } catch {
       return null;
     }
+  }
+
+  async getSquareIcon(channelId: string, rawSize = 192): Promise<Buffer | null> {
+    await this.ensureLoaded();
+    const channel = this.channelMap.get(channelId);
+    if (!channel) return null;
+
+    const size = rawSize === 512 ? 512 : rawSize === 180 ? 180 : 192;
+    const cached = await this.cache.readSquareIcon(channelId, size);
+    if (cached) return cached;
+
+    const bgSvg = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+        <defs>
+          <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#1E2430"/>
+            <stop offset="100%" stop-color="#0B0D12"/>
+          </linearGradient>
+        </defs>
+        <rect width="${size}" height="${size}" fill="url(#g)"/>
+        <rect x="2" y="2" width="${size - 4}" height="${size - 4}" rx="${Math.round(size * 0.22)}" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.22)" stroke-width="2"/>
+      </svg>`
+    );
+
+    const innerSize = Math.round(size * 0.72);
+    const logo = await this.getLogo(channelId).catch(() => null);
+
+    if (logo) {
+      try {
+        const fittedLogo = await sharp(logo.buffer, { density: 300 })
+          .resize(innerSize, innerSize, {
+            fit: 'contain',
+            background: { r: 0, g: 0, b: 0, alpha: 0 }
+          })
+          .png()
+          .toBuffer();
+
+        const png = await sharp(bgSvg)
+          .composite([{ input: fittedLogo, gravity: 'center' }])
+          .png()
+          .toBuffer();
+
+        await this.cache.writeSquareIcon(channelId, size, png);
+        return png;
+      } catch {
+        // Fall through to crisp monochrome monogram tile if upstream logo fails to decode
+      }
+    }
+
+    const words = channel.name
+      .replace(/[^a-zA-Z0-9\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const initials = (
+      words.length >= 2
+        ? `${words[0][0]}${words[1][0]}`
+        : (words[0] || channel.name).slice(0, 2) || 'TV'
+    )
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+
+    const fontSize = Math.round(size * 0.34);
+    const monoSvg = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+        <defs>
+          <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#222938"/>
+            <stop offset="100%" stop-color="#0B0D12"/>
+          </linearGradient>
+        </defs>
+        <rect width="${size}" height="${size}" fill="url(#g)"/>
+        <rect x="2" y="2" width="${size - 4}" height="${size - 4}" rx="${Math.round(size * 0.22)}" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.22)" stroke-width="2"/>
+        <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700" font-size="${fontSize}" fill="#FFFFFF">${initials || 'TV'}</text>
+      </svg>`
+    );
+
+    const png = await sharp(monoSvg).png().toBuffer();
+    await this.cache.writeSquareIcon(channelId, size, png);
+    return png;
   }
 
   async probeChannelStreams(channelId: string): Promise<ProbedStreamResult[] | null> {

@@ -3,6 +3,7 @@ import {
   Baby,
   Clock,
   Compass,
+  Download,
   Droplets,
   Gauge,
   Globe,
@@ -45,7 +46,18 @@ export function Navbar({
   onEnterPhoneRemote,
   remoteConnectedCount
 }: NavbarProps) {
-  const { page, navigate, health, isOnline, favorites, settings, updateSettings } = useApp();
+  const {
+    page,
+    navigate,
+    health,
+    isOnline,
+    favorites,
+    settings,
+    updateSettings,
+    canNativeInstall,
+    isStandalone,
+    setInstallModalOpen
+  } = useApp();
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
   const setStreamMode = (streamMode: StreamMode) => {
@@ -209,11 +221,26 @@ export function Navbar({
           )}
 
           {/* TV Remote Pairing (Desktop/Laptop) or Switch to Remote (Mobile) */}
+          {!isStandalone && (
+            <button
+              type="button"
+              data-tv-focusable="true"
+              onClick={() => setInstallModalOpen(true)}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all active:scale-95 cursor-pointer ${
+                canNativeInstall ? 'glass-pill-active' : 'glass-pill-idle'
+              }`}
+              title="Install VISTRA TV app on this device"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Install App</span>
+            </button>
+          )}
+
           <button
             type="button"
             data-tv-focusable="true"
             onClick={onOpenRemoteModal}
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full liquid-glass text-xs font-medium text-white hover:bg-white/[0.16] transition-all active:scale-95 cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-pill-idle text-xs font-medium transition-all active:scale-95 cursor-pointer"
             title="Pair a phone on the same Wi-Fi to control this TV screen"
           >
             <Smartphone className="w-3.5 h-3.5" />
@@ -371,6 +398,12 @@ export function Navbar({
                 label: 'Phone Remote',
                 icon: <Smartphone className="w-3.5 h-3.5" />,
                 fn: onEnterPhoneRemote
+              },
+              {
+                id: 'install',
+                label: isStandalone ? 'App Installed' : 'Install App',
+                icon: <Download className="w-3.5 h-3.5" />,
+                fn: () => setInstallModalOpen(true)
               },
               {
                 id: 'categories',

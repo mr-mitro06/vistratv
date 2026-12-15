@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultVolume: 0.85,
   preferHd: true,
   autoFallbackStream: true,
+  streamTimeoutSec: 60,
   boostFavorites: true,
   streamMode: 'booster',
   autoHideHud: true,
@@ -62,7 +63,11 @@ export function loadSettings(): AppSettings {
     defaultVolume:
       typeof stored.defaultVolume === 'number'
         ? Math.min(1, Math.max(0, stored.defaultVolume))
-        : DEFAULT_SETTINGS.defaultVolume
+        : DEFAULT_SETTINGS.defaultVolume,
+    streamTimeoutSec:
+      typeof stored.streamTimeoutSec === 'number'
+        ? Math.min(180, Math.max(15, stored.streamTimeoutSec))
+        : DEFAULT_SETTINGS.streamTimeoutSec
   };
 }
 
