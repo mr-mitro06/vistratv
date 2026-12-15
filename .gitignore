@@ -1,0 +1,30 @@
+# Dependencies & local runtime state
+/node_modules/
+/dist/
+/data/
+/.browser-profile/
+/.vistra.pid
+*.pid
+
+# Private environment, sync, and local user configuration
+.env
+.env.*
+!.env.example
+*.local
+custom-sources.json
+channels-cache.json
+stream-health.json
+
+# Logs, caches, and editor/OS artifacts
+*.log
+npm-debug.log*
+yarn-error.log*
+.cache/
+coverage/
+tmp/
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+graphify-out/
