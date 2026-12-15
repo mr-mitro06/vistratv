@@ -8,7 +8,12 @@ import { RemotePairingModal } from './components/RemotePairingModal';
 import { AppProvider, useApp } from './context/AppContext';
 import { useTVNavigation } from './hooks/useTVNavigation';
 import { HomePage } from './pages/HomePage';
-import { fetchChannelDetails, pushTvRemoteState } from './services/api';
+import {
+  ensureStaticModeDetected,
+  fetchChannelDetails,
+  isStaticHostMode,
+  pushTvRemoteState
+} from './services/api';
 import type { NavPage, StreamMode } from './types/tv';
 
 const VideoPlayer = lazy(() =>
@@ -204,7 +209,7 @@ function AppShell() {
 
   // Push TV playback/navigation status to paired phones
   const syncStateToRemotes = useCallback(() => {
-    if (phoneRemoteMode) return;
+    if (phoneRemoteMode || isStaticHostMode()) return;
     const ch = latestRef.current.player?.channel ?? null;
     void pushTvRemoteState(roomCode, {
       page,
@@ -237,187 +242,191 @@ function AppShell() {
     return () => window.clearTimeout(timer);
   }, [phoneRemoteMode, syncStateToRemotes]);
 
-  // Subscribe TV app to phone remote SSE commands
+  // Subscribe TV app to phone remote SSE commands (local/self-hosted Node mode only)
   useEffect(() => {
     if (phoneRemoteMode) return;
+    let disposed = false;
+    let es: EventSource | null = null;
 
-    const es = new EventSource(`/api/remote/events?room=${encodeURIComponent(roomCode)}`);
+    void ensureStaticModeDetected().then((staticOnly) => {
+      if (disposed || staticOnly) return;
 
-    const onConnected = (evt: MessageEvent) => {
-      try {
-        const data = JSON.parse(evt.data) as { remoteCount?: number };
-        setRemoteConnectedCount(data.remoteCount || 0);
-        syncStateToRemotes();
-      } catch {
-        // Ignore parse error
-      }
-    };
+      es = new EventSource(`/api/remote/events?room=${encodeURIComponent(roomCode)}`);
 
-    const onRemoteCount = (evt: MessageEvent) => {
-      try {
-        const data = JSON.parse(evt.data) as { remoteCount?: number };
-        setRemoteConnectedCount(data.remoteCount || 0);
-        if ((data.remoteCount || 0) > 0) {
+      const onConnected = (evt: MessageEvent) => {
+        try {
+          const data = JSON.parse(evt.data) as { remoteCount?: number };
+          setRemoteConnectedCount(data.remoteCount || 0);
           syncStateToRemotes();
+        } catch {
+          // Ignore parse error
         }
-      } catch {
-        // Ignore parse error
-      }
-    };
+      };
 
-    const onCommand = (evt: MessageEvent) => {
-      try {
-        const msg = JSON.parse(evt.data) as {
-          action?: string;
-          payload?: Record<string, unknown>;
-        };
-        const action = msg.action || '';
-        const payload = msg.payload || {};
-        const ctx = latestRef.current;
-
-        switch (action) {
-          case 'scroll': {
-            const dx = typeof payload.dx === 'number' ? payload.dx : 0;
-            const dy = typeof payload.dy === 'number' ? payload.dy : 0;
-            window.scrollBy({
-              left: dx,
-              top: dy,
-              behavior: Math.abs(dy) >= 240 ? 'smooth' : 'auto'
-            });
-            break;
+      const onRemoteCount = (evt: MessageEvent) => {
+        try {
+          const data = JSON.parse(evt.data) as { remoteCount?: number };
+          setRemoteConnectedCount(data.remoteCount || 0);
+          if ((data.remoteCount || 0) > 0) {
+            syncStateToRemotes();
           }
-          case 'dpad': {
-            const key = typeof payload.key === 'string' ? payload.key : '';
-            if (ctx.player) {
-              const map: Record<string, string> = {
-                up: 'vol_up',
-                down: 'vol_down',
-                left: 'prev_channel',
-                right: 'next_channel',
-                enter: 'play_pause',
-                back: 'back'
-              };
-              if (key === 'home') {
-                ctx.closePlayer();
-                ctx.navigate('home');
-              } else if (map[key]) {
-                window.dispatchEvent(
-                  new CustomEvent('vistra-remote-player', { detail: { action: map[key], payload } })
-                );
-              }
-              return;
-            }
+        } catch {
+          // Ignore parse error
+        }
+      };
 
-            if (key === 'home') {
-              ctx.navigate('home');
-            } else if (key === 'back') {
-              ctx.goBack();
-            } else if (key === 'enter') {
-              const active = document.activeElement as HTMLElement | null;
-              if (active && active !== document.body && active.dataset.tvFocusable === 'true') {
-                active.click();
+      const onCommand = (evt: MessageEvent) => {
+        try {
+          const msg = JSON.parse(evt.data) as {
+            action?: string;
+            payload?: Record<string, unknown>;
+          };
+          const action = msg.action || '';
+          const payload = msg.payload || {};
+          const ctx = latestRef.current;
+
+          switch (action) {
+            case 'scroll': {
+              const dx = typeof payload.dx === 'number' ? payload.dx : 0;
+              const dy = typeof payload.dy === 'number' ? payload.dy : 0;
+              window.scrollBy({
+                left: dx,
+                top: dy,
+                behavior: Math.abs(dy) >= 240 ? 'smooth' : 'auto'
+              });
+              break;
+            }
+            case 'dpad': {
+              const key = typeof payload.key === 'string' ? payload.key : '';
+              if (ctx.player) {
+                const map: Record<string, string> = {
+                  up: 'vol_up',
+                  down: 'vol_down',
+                  left: 'prev_channel',
+                  right: 'next_channel',
+                  enter: 'play_pause',
+                  back: 'back'
+                };
+                if (key === 'home') {
+                  ctx.closePlayer();
+                  ctx.navigate('home');
+                } else if (map[key]) {
+                  window.dispatchEvent(
+                    new CustomEvent('vistra-remote-player', { detail: { action: map[key], payload } })
+                  );
+                }
+                return;
+              }
+
+              if (key === 'home') {
+                ctx.navigate('home');
+              } else if (key === 'back') {
+                ctx.goBack();
+              } else if (key === 'enter') {
+                const active = document.activeElement as HTMLElement | null;
+                if (active && active !== document.body && active.dataset.tvFocusable === 'true') {
+                  active.click();
+                } else {
+                  const first = document.querySelector<HTMLElement>('[data-tv-focusable="true"]');
+                  if (first) {
+                    first.focus();
+                    first.click();
+                  }
+                }
               } else {
-                const first = document.querySelector<HTMLElement>('[data-tv-focusable="true"]');
-                if (first) {
-                  first.focus();
-                  first.click();
+                const keyMap: Record<string, string> = {
+                  up: 'ArrowUp',
+                  down: 'ArrowDown',
+                  left: 'ArrowLeft',
+                  right: 'ArrowRight'
+                };
+                if (keyMap[key]) {
+                  window.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: keyMap[key], bubbles: true, cancelable: true })
+                  );
                 }
               }
-            } else {
-              const keyMap: Record<string, string> = {
-                up: 'ArrowUp',
-                down: 'ArrowDown',
-                left: 'ArrowLeft',
-                right: 'ArrowRight'
-              };
-              if (keyMap[key]) {
+              break;
+            }
+            case 'player_action': {
+              const playerAction = typeof payload.action === 'string' ? payload.action : '';
+              if (playerAction) {
                 window.dispatchEvent(
-                  new KeyboardEvent('keydown', { key: keyMap[key], bubbles: true, cancelable: true })
+                  new CustomEvent('vistra-remote-player', { detail: { action: playerAction, payload } })
                 );
               }
+              break;
             }
-            break;
-          }
-          case 'player_action': {
-            const playerAction = typeof payload.action === 'string' ? payload.action : '';
-            if (playerAction) {
+            case 'set_volume': {
+              const vol = typeof payload.volume === 'number' ? payload.volume : null;
+              if (vol !== null) {
+                if (ctx.player) {
+                  window.dispatchEvent(
+                    new CustomEvent('vistra-remote-player', {
+                      detail: { action: 'set_volume', payload: { volume: vol } }
+                    })
+                  );
+                }
+                ctx.updateSettings({ defaultVolume: Math.min(1, Math.max(0, vol)) });
+              }
+              break;
+            }
+            case 'set_source': {
               window.dispatchEvent(
-                new CustomEvent('vistra-remote-player', { detail: { action: playerAction, payload } })
+                new CustomEvent('vistra-remote-player', { detail: { action: 'set_source', payload } })
               );
+              break;
             }
-            break;
-          }
-          case 'set_volume': {
-            const vol = typeof payload.volume === 'number' ? payload.volume : null;
-            if (vol !== null) {
-              if (ctx.player) {
-                window.dispatchEvent(
-                  new CustomEvent('vistra-remote-player', {
-                    detail: { action: 'set_volume', payload: { volume: vol } }
-                  })
-                );
+            case 'set_stream_mode': {
+              const mode = payload.mode;
+              if (mode === 'booster' || mode === 'balanced' || mode === 'low_data') {
+                ctx.updateSettings({ streamMode: mode as StreamMode });
               }
-              ctx.updateSettings({ defaultVolume: Math.min(1, Math.max(0, vol)) });
+              break;
             }
-            break;
-          }
-          case 'set_source': {
-            window.dispatchEvent(
-              new CustomEvent('vistra-remote-player', { detail: { action: 'set_source', payload } })
-            );
-            break;
-          }
-          case 'set_stream_mode': {
-            const mode = payload.mode;
-            if (mode === 'booster' || mode === 'balanced' || mode === 'low_data') {
-              ctx.updateSettings({ streamMode: mode as StreamMode });
+            case 'navigate': {
+              const target = typeof payload.page === 'string' ? (payload.page as NavPage) : 'home';
+              if (ctx.player) ctx.closePlayer();
+              if (VALID_PAGES.has(target)) {
+                ctx.navigate(target);
+              }
+              break;
             }
-            break;
-          }
-          case 'navigate': {
-            const target = typeof payload.page === 'string' ? (payload.page as NavPage) : 'home';
-            if (ctx.player) ctx.closePlayer();
-            if (VALID_PAGES.has(target)) {
-              ctx.navigate(target);
+            case 'search_query': {
+              const q = typeof payload.q === 'string' ? payload.q.trim() : '';
+              if (ctx.player) ctx.closePlayer();
+              if (q) {
+                ctx.navigate('live', { q });
+              }
+              break;
             }
-            break;
-          }
-          case 'search_query': {
-            const q = typeof payload.q === 'string' ? payload.q.trim() : '';
-            if (ctx.player) ctx.closePlayer();
-            if (q) {
-              ctx.navigate('live', { q });
+            case 'play_channel': {
+              const channelId = typeof payload.channelId === 'string' ? payload.channelId : '';
+              if (channelId) {
+                void fetchChannelDetails(channelId)
+                  .then(({ channel, suggestions }) => {
+                    ctx.playChannel(channel, [channel, ...suggestions]);
+                  })
+                  .catch(() => {
+                    // Ignore missing channel
+                  });
+              }
+              break;
             }
-            break;
           }
-          case 'play_channel': {
-            const channelId = typeof payload.channelId === 'string' ? payload.channelId : '';
-            if (channelId) {
-              void fetchChannelDetails(channelId)
-                .then(({ channel, suggestions }) => {
-                  ctx.playChannel(channel, [channel, ...suggestions]);
-                })
-                .catch(() => {
-                  // Ignore missing channel
-                });
-            }
-            break;
-          }
+        } catch {
+          // Ignore malformed command payload
         }
-      } catch {
-        // Ignore malformed command payload
-      }
-    };
+      };
 
-    es.addEventListener('connected', onConnected);
-    es.addEventListener('remote_count', onRemoteCount);
-    es.addEventListener('command', onCommand);
+      es.addEventListener('connected', onConnected);
+      es.addEventListener('remote_count', onRemoteCount);
+      es.addEventListener('command', onCommand);
+    });
 
     return () => {
-      es.removeEventListener('connected', onConnected);
-      es.removeEventListener('remote_count', onRemoteCount);
-      es.removeEventListener('command', onCommand);
-      es.close();
+      disposed = true;
+      es?.close();
     };
   }, [phoneRemoteMode, roomCode, syncStateToRemotes]);
 

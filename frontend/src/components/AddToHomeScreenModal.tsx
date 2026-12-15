@@ -23,14 +23,14 @@ export function AddToHomeScreenModal({ channel, onClose }: AddToHomeScreenModalP
   const shortcutPath = getChannelShortcutPath(channel.id);
   const shortcutUrl =
     typeof window !== 'undefined' ? `${window.location.origin}${shortcutPath}` : shortcutPath;
-  const squareIconUrl = getChannelSquareIconUrl(channel.id, 192);
+  const squareIconUrl = getChannelSquareIconUrl(channel, 192);
 
   // Switch active document manifest + title to this channel while the shortcut dialog is active
   // so Chrome/Edge/Safari immediately bind the channel icon & channel name when "Install" / "Add to Home Screen" is chosen.
   useEffect(() => {
-    const prevPath = window.location.pathname + window.location.search;
+    const prevFull = window.location.pathname + window.location.search;
     applyChannelManifestMetadata(channel);
-    if (window.location.pathname !== shortcutPath) {
+    if (prevFull !== shortcutPath) {
       window.history.replaceState({}, '', shortcutPath);
     }
 
@@ -44,8 +44,9 @@ export function AddToHomeScreenModal({ channel, onClose }: AddToHomeScreenModalP
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      if (window.location.pathname === shortcutPath && !prevPath.startsWith('/channel/')) {
-        window.history.replaceState({}, '', prevPath || '/');
+      const curFull = window.location.pathname + window.location.search;
+      if (curFull === shortcutPath && !prevFull.includes('/channel/') && !prevFull.includes('channel=')) {
+        window.history.replaceState({}, '', prevFull || (import.meta.env.BASE_URL || '/'));
         restoreDefaultAppIfNeeded();
       }
     };

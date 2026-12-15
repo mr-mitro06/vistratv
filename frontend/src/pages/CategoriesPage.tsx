@@ -105,7 +105,7 @@ export function CategoriesPage() {
           className="group relative overflow-hidden text-left p-5 rounded-2xl liquid-glass-card cursor-pointer flex items-center justify-between gap-4 min-h-[120px]"
         >
           <img
-            src="/thumbnails/india.jpg"
+            src={`${import.meta.env.BASE_URL}thumbnails/india.jpg`}
             alt=""
             aria-hidden="true"
             className="absolute inset-0 w-full h-full object-cover grayscale-[35%] brightness-[0.5] group-hover:scale-105 group-hover:brightness-[0.65] transition-all duration-500"
@@ -131,7 +131,7 @@ export function CategoriesPage() {
           className="group relative overflow-hidden text-left p-5 rounded-2xl liquid-glass-card cursor-pointer flex items-center justify-between gap-4 min-h-[120px]"
         >
           <img
-            src="/thumbnails/kerala.jpg"
+            src={`${import.meta.env.BASE_URL}thumbnails/kerala.jpg`}
             alt=""
             aria-hidden="true"
             className="absolute inset-0 w-full h-full object-cover grayscale-[35%] brightness-[0.5] group-hover:scale-105 group-hover:brightness-[0.65] transition-all duration-500"

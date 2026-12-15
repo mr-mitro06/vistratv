@@ -7,6 +7,21 @@ import type {
   HealthStatus,
   HomeFeedResult
 } from '../types/tv';
+import {
+  staticAddCustomSource,
+  staticClearCache,
+  staticDeleteCustomSource,
+  staticDuplicateChannel,
+  staticFetchChannelDetails,
+  staticFetchChannels,
+  staticFetchChannelsBatch,
+  staticFetchFilters,
+  staticFetchHealth,
+  staticFetchHomeFeed,
+  staticGetCustomSources,
+  staticRefreshCatalog,
+  staticReportDeadStream
+} from './staticCatalog';
 
 export type ApiErrorKind = 'offline' | 'server_down' | 'upstream_unavailable' | 'unknown';
 
@@ -19,6 +34,47 @@ export class ApiError extends Error {
     this.kind = kind;
     this.status = status;
   }
+}
+
+let cachedStaticMode: boolean | null =
+  import.meta.env.VITE_STATIC_ONLY === '1' ? true : null;
+let detectPromise: Promise<boolean> | null = null;
+
+export function isStaticHostMode(): boolean {
+  return cachedStaticMode === true;
+}
+
+export async function ensureStaticModeDetected(): Promise<boolean> {
+  if (cachedStaticMode !== null) return cachedStaticMode;
+  if (detectPromise) return detectPromise;
+
+  detectPromise = (async () => {
+    try {
+      const res = await fetch('/api/health', { signal: AbortSignal.timeout(2500) });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        const data = (await res.json()) as { app?: string };
+        if (data?.app === 'VISTRA TV') {
+          cachedStaticMode = false;
+          return false;
+        }
+      }
+      cachedStaticMode = true;
+      return true;
+    } catch {
+      // On github.io or static HTTPS hosts without /api, fall back gracefully to client-side static catalog
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      if (host.endsWith('github.io') || (typeof navigator !== 'undefined' && navigator.onLine)) {
+        cachedStaticMode = true;
+        return true;
+      }
+      return false;
+    } finally {
+      detectPromise = null;
+    }
+  })();
+
+  return detectPromise;
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -59,12 +115,19 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function getChannelLogoUrl(channel: Pick<Channel, 'id' | 'hasLogo' | 'logo'>): string | null {
   if (!channel.hasLogo && !channel.logo) return null;
+  if (cachedStaticMode) {
+    return channel.logo || null;
+  }
   return `/api/channels/${encodeURIComponent(channel.id)}/logo`;
 }
 
 export function getCountryFlagUrl(countryCode: string): string | null {
   if (!/^[a-z]{2}$/i.test(countryCode)) return null;
-  return `/api/flags/${countryCode.toLowerCase()}`;
+  const clean = countryCode.toLowerCase();
+  if (cachedStaticMode) {
+    return `https://flagcdn.com/w40/${clean}.png`;
+  }
+  return `/api/flags/${clean}`;
 }
 
 export interface ProbedStreamResult {
@@ -76,31 +139,54 @@ export interface ProbedStreamResult {
   format: 'hls' | 'mp4' | 'other';
 }
 
-export function probeChannelStreams(id: string): Promise<{
+export async function probeChannelStreams(id: string): Promise<{
   channelId: string;
   rankedStreams: ProbedStreamResult[];
 }> {
+  if (await ensureStaticModeDetected()) {
+    const { channel } = await staticFetchChannelDetails(id);
+    return {
+      channelId: id,
+      rankedStreams: channel.streams.map((s) => ({
+        url: s.url,
+        ok: true,
+        status: 200,
+        latencyMs: 0,
+        quality: s.quality,
+        format: s.format
+      }))
+    };
+  }
   return requestJson(`/api/booster/probe/${encodeURIComponent(id)}`);
 }
 
-export function fetchHealth(): Promise<HealthStatus> {
+export async function fetchHealth(): Promise<HealthStatus> {
+  if (await ensureStaticModeDetected()) {
+    return staticFetchHealth();
+  }
   return requestJson<HealthStatus>('/api/health');
 }
 
-export function fetchHomeFeed(): Promise<HomeFeedResult> {
+export async function fetchHomeFeed(): Promise<HomeFeedResult> {
+  if (await ensureStaticModeDetected()) {
+    return staticFetchHomeFeed();
+  }
   return requestJson<HomeFeedResult>('/api/home');
 }
 
-export function fetchFilters(): Promise<{
+export async function fetchFilters(): Promise<{
   countries: CountrySummary[];
   categories: CategorySummary[];
   languages: string[];
   totalChannels: number;
 }> {
+  if (await ensureStaticModeDetected()) {
+    return staticFetchFilters();
+  }
   return requestJson('/api/channels/filters');
 }
 
-export function fetchChannels(params: {
+export async function fetchChannels(params: {
   q?: string;
   country?: string;
   category?: string;
@@ -110,6 +196,9 @@ export function fetchChannels(params: {
   page?: number;
   limit?: number | 'all';
 }): Promise<ChannelQueryResult> {
+  if (await ensureStaticModeDetected()) {
+    return staticFetchChannels(params);
+  }
   const qs = new URLSearchParams();
   if (params.q) qs.set('q', params.q);
   if (params.country && params.country !== 'all') qs.set('country', params.country);
@@ -122,92 +211,136 @@ export function fetchChannels(params: {
   return requestJson<ChannelQueryResult>(`/api/channels?${qs.toString()}`);
 }
 
-export function fetchChannelDetails(id: string): Promise<{ channel: Channel; suggestions: Channel[] }> {
+export async function fetchChannelDetails(id: string): Promise<{ channel: Channel; suggestions: Channel[] }> {
+  if (await ensureStaticModeDetected()) {
+    return staticFetchChannelDetails(id);
+  }
   return requestJson(`/api/channels/${encodeURIComponent(id)}`);
 }
 
-export function fetchChannelsBatch(ids: string[]): Promise<{ channels: Channel[] }> {
+export async function fetchChannelsBatch(ids: string[]): Promise<{ channels: Channel[] }> {
+  if (await ensureStaticModeDetected()) {
+    return staticFetchChannelsBatch(ids);
+  }
   return requestJson('/api/channels/batch', {
     method: 'POST',
     body: JSON.stringify({ ids })
   });
 }
 
-export function refreshCatalog(): Promise<{
+export async function refreshCatalog(): Promise<{
   ok: boolean;
   updatedAt: number;
   channelCount: number;
   stale: boolean;
 }> {
+  if (await ensureStaticModeDetected()) {
+    return staticRefreshCatalog();
+  }
   return requestJson('/api/channels/refresh', { method: 'POST' });
 }
 
-export function clearServerCache(): Promise<{ ok: boolean }> {
+export async function clearServerCache(): Promise<{ ok: boolean }> {
+  if (await ensureStaticModeDetected()) {
+    return staticClearCache();
+  }
   return requestJson('/api/cache/clear', { method: 'POST' });
 }
 
-export function fetchCustomSources(): Promise<{
+export async function fetchCustomSources(): Promise<{
   sources: CustomApiSource[];
   manualChannels: Channel[];
 }> {
+  if (await ensureStaticModeDetected()) {
+    return staticGetCustomSources();
+  }
   return requestJson('/api/sources');
 }
 
-export function addCustomSource(input: {
+export async function addCustomSource(input: {
   name: string;
   url: string;
   type: 'm3u' | 'json';
 }): Promise<{ ok: boolean; source: CustomApiSource; sources: CustomApiSource[] }> {
+  if (await ensureStaticModeDetected()) {
+    return staticAddCustomSource(input);
+  }
   return requestJson('/api/sources', {
     method: 'POST',
     body: JSON.stringify(input)
   });
 }
 
-export function deleteCustomSource(id: string): Promise<{ ok: boolean; sources: CustomApiSource[] }> {
+export async function deleteCustomSource(id: string): Promise<{ ok: boolean; sources: CustomApiSource[] }> {
+  if (await ensureStaticModeDetected()) {
+    return staticDeleteCustomSource(id);
+  }
   return requestJson(`/api/sources/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-export function duplicateChannel(
+export async function duplicateChannel(
   id: string,
   name?: string,
   streamUrl?: string
 ): Promise<{ ok: boolean; channel: Channel }> {
+  if (await ensureStaticModeDetected()) {
+    return staticDuplicateChannel(id, name, streamUrl);
+  }
   return requestJson(`/api/channels/${encodeURIComponent(id)}/duplicate`, {
     method: 'POST',
     body: JSON.stringify({ name, streamUrl })
   });
 }
 
-export function reportStreamHealth(channelId: string, url: string): Promise<{ ok: boolean }> {
+export async function reportStreamHealth(channelId: string, url: string): Promise<{ ok: boolean }> {
+  if (await ensureStaticModeDetected()) {
+    return staticReportDeadStream(url);
+  }
   return requestJson('/api/channels/report-health', {
     method: 'POST',
     body: JSON.stringify({ channelId, url })
   });
 }
 
-export function fetchRemoteInfo(room: string): Promise<{
+export async function fetchRemoteInfo(room: string): Promise<{
   room: string;
   lanIps: string[];
   lanUrls: string[];
   tvConnected: boolean;
   remoteCount: number;
+  staticMode?: boolean;
 }> {
+  if (await ensureStaticModeDetected()) {
+    return {
+      room,
+      lanIps: [],
+      lanUrls: [],
+      tvConnected: false,
+      remoteCount: 0,
+      staticMode: true
+    };
+  }
   return requestJson(`/api/remote/info?room=${encodeURIComponent(room)}`);
 }
 
-export function sendRemoteCommand(
+export async function sendRemoteCommand(
   room: string,
   action: string,
   payload?: Record<string, unknown>
 ): Promise<{ ok: boolean; delivered: number }> {
+  if (await ensureStaticModeDetected()) {
+    return { ok: false, delivered: 0 };
+  }
   return requestJson('/api/remote/command', {
     method: 'POST',
     body: JSON.stringify({ room, action, payload })
   });
 }
 
-export function pushTvRemoteState(room: string, state: Record<string, unknown>): Promise<{ ok: boolean }> {
+export async function pushTvRemoteState(room: string, state: Record<string, unknown>): Promise<{ ok: boolean }> {
+  if (await ensureStaticModeDetected()) {
+    return { ok: false };
+  }
   return requestJson('/api/remote/state', {
     method: 'POST',
     body: JSON.stringify({ room, state })

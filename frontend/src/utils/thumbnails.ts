@@ -1,9 +1,14 @@
 import type { Channel } from '../types/tv';
 
+function thumbUrl(name: string): string {
+  const base = import.meta.env.BASE_URL || '/';
+  return `${base.endsWith('/') ? base : `${base}/`}thumbnails/${name}`;
+}
+
 export function getCategoryThumbnail(categoryIdOrName: string): string {
   const key = categoryIdOrName.toLowerCase();
   if (key.includes('sport') || key.includes('cricket') || key.includes('foot')) {
-    return '/thumbnails/sports.jpg';
+    return thumbUrl('sports.jpg');
   }
   if (
     key.includes('news') ||
@@ -12,16 +17,16 @@ export function getCategoryThumbnail(categoryIdOrName: string): string {
     key.includes('legislative') ||
     key.includes('public')
   ) {
-    return '/thumbnails/news.jpg';
+    return thumbUrl('news.jpg');
   }
   if (key.includes('movie') || key.includes('cinema') || key.includes('classic')) {
-    return '/thumbnails/movies.jpg';
+    return thumbUrl('movies.jpg');
   }
   if (key.includes('music') || key.includes('concert')) {
-    return '/thumbnails/music.jpg';
+    return thumbUrl('music.jpg');
   }
   if (key.includes('kid') || key.includes('anim') || key.includes('family')) {
-    return '/thumbnails/kids.jpg';
+    return thumbUrl('kids.jpg');
   }
   if (
     key.includes('doc') ||
@@ -30,7 +35,7 @@ export function getCategoryThumbnail(categoryIdOrName: string): string {
     key.includes('nature') ||
     key.includes('travel')
   ) {
-    return '/thumbnails/documentary.jpg';
+    return thumbUrl('documentary.jpg');
   }
   if (
     key.includes('entertain') ||
@@ -38,25 +43,25 @@ export function getCategoryThumbnail(categoryIdOrName: string): string {
     key.includes('lifestyle') ||
     key.includes('cook')
   ) {
-    return '/thumbnails/entertainment.jpg';
+    return thumbUrl('entertainment.jpg');
   }
-  return '/thumbnails/general.jpg';
+  return thumbUrl('general.jpg');
 }
 
 export function getChannelThumbnail(channel: Channel): string {
   const cat = (channel.category || channel.categories?.[0] || '').toLowerCase();
   if (cat && cat !== 'general' && cat !== 'undefined') {
     const match = getCategoryThumbnail(cat);
-    if (match !== '/thumbnails/general.jpg') return match;
+    if (!match.endsWith('/general.jpg')) return match;
   }
   if (channel.isKerala || channel.language?.toLowerCase() === 'malayalam') {
-    return '/thumbnails/kerala.jpg';
+    return thumbUrl('kerala.jpg');
   }
   if (channel.countryCode === 'IN') {
-    return '/thumbnails/india.jpg';
+    return thumbUrl('india.jpg');
   }
   if (channel.countryCode && channel.countryCode !== 'INT') {
-    return '/thumbnails/international.jpg';
+    return thumbUrl('international.jpg');
   }
-  return '/thumbnails/general.jpg';
+  return thumbUrl('general.jpg');
 }

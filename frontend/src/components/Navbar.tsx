@@ -85,7 +85,7 @@ export function Navbar({
           className="flex items-center gap-2.5 shrink-0 cursor-pointer rounded-full px-1 py-0.5 active:scale-95 transition-transform"
           aria-label="VISTRA TV Home"
         >
-          <img src="/icons/vistra-icon.svg" alt="VISTRA TV" className="w-7 h-7 rounded-lg" />
+          <img src={`${import.meta.env.BASE_URL}icons/vistra-icon.svg`} alt="VISTRA TV" className="w-7 h-7 rounded-lg" />
           <span className="font-display text-base md:text-lg font-semibold tracking-tight text-white">
             VISTRA TV
           </span>

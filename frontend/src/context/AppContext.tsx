@@ -6,7 +6,7 @@ import {
   fetchHealth,
   refreshCatalog
 } from '../services/api';
-import { restoreDefaultManifestMetadata } from '../utils/pwa';
+import { getAppBase, restoreDefaultManifestMetadata, stripAppBase } from '../utils/pwa';
 import {
   loadFavorites,
   loadHistory,
@@ -87,7 +87,7 @@ function buildDefaultLiveFilters(settings: AppSettings): LiveFilterState {
 
 function isUnknownRoutePath(): boolean {
   if (typeof window === 'undefined') return false;
-  const p = window.location.pathname;
+  const p = stripAppBase(window.location.pathname);
   if (p === '' || p === '/' || p === '/index.html') return false;
   if (p.startsWith('/channel/') && p.length > '/channel/'.length) return false;
   return true;
@@ -174,8 +174,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const navigate = useCallback((target: NavPage, filters?: Partial<LiveFilterState>) => {
     setIsNotFound(false);
     restoreDefaultManifestMetadata();
-    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
-      window.history.replaceState({}, '', `/${window.location.search}`);
+    if (typeof window !== 'undefined' && stripAppBase(window.location.pathname) !== '/') {
+      window.history.replaceState({}, '', `${getAppBase()}${window.location.search}`);
     }
     setPage(target);
     setPageHistory((prev) => {
@@ -203,8 +203,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     if (isNotFound) {
       setIsNotFound(false);
-      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
-        window.history.replaceState({}, '', `/${window.location.search}`);
+      if (typeof window !== 'undefined' && stripAppBase(window.location.pathname) !== '/') {
+        window.history.replaceState({}, '', `${getAppBase()}${window.location.search}`);
       }
       setPage('home');
       return;
@@ -285,9 +285,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const closePlayer = useCallback(() => {
     setPlayer(null);
-    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/channel/')) {
-      window.history.replaceState({}, '', '/');
-      restoreDefaultManifestMetadata();
+    if (typeof window !== 'undefined') {
+      const stripped = stripAppBase(window.location.pathname);
+      const hasChannelParam = new URLSearchParams(window.location.search).has('channel');
+      if (stripped.startsWith('/channel/') || hasChannelParam) {
+        window.history.replaceState({}, '', getAppBase());
+        restoreDefaultManifestMetadata();
+      }
     }
   }, []);
 
@@ -326,7 +330,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       navigate('sports');
     }
 
-    const path = window.location.pathname;
+    const path = stripAppBase(window.location.pathname);
     let channelId: string | null = null;
     if (path.startsWith('/channel/') && path.length > '/channel/'.length) {
       try {

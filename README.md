@@ -48,6 +48,16 @@ npm start
 
 - **Same Wi-Fi Phone Remote**: Click **TV Remote** in the top bar and scan the QR code from your phone on the same network (allow TCP port `4173` in Windows Firewall if blocked on local Wi-Fi).
 
+## GitHub Pages Hosting (Static Mode)
+
+The workflow at `.github/workflows/pages.yml` builds and publishes VISTRA TV automatically as a static site for GitHub Pages:
+
+1. Open your GitHub repository **Settings → Pages**.
+2. Under **Build and deployment → Source**, select **GitHub Actions**.
+3. Push to `main` (or run the **Deploy to GitHub Pages** workflow manually) and open `https://mr-mitro06.github.io/vistratv/`.
+
+In static GitHub Pages mode, VISTRA TV loads public `iptv-org` and `AirwaveTV` catalogs directly in the browser (cached locally in IndexedDB). Same-Wi-Fi Phone TV Remote pairing requires running the local Node server (`start.bat` or `npm start`).
+
 ## Scripts
 
 ```bash

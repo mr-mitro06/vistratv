@@ -1,9 +1,16 @@
-const SHELL_CACHE = 'vistra-shell-v1';
+const SHELL_CACHE = 'vistra-shell-v2';
 
 self.addEventListener('install', (event) => {
+  const scope = self.registration.scope;
   event.waitUntil(
     caches.open(SHELL_CACHE).then((cache) =>
-      cache.addAll(['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png']).catch(() => undefined)
+      cache
+        .addAll([
+          new URL('manifest.webmanifest', scope).toString(),
+          new URL('icons/icon-192.png', scope).toString(),
+          new URL('icons/icon-512.png', scope).toString()
+        ])
+        .catch(() => undefined)
     )
   );
   self.skipWaiting();
@@ -18,8 +25,6 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Network-first handler strictly for same-origin static assets & navigation;
-// live video streams (.m3u8/.ts/.mp4), SSE (/api/remote/*), and API calls pass through untouched.
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -29,13 +34,14 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return;
 
   if (req.mode === 'navigate') {
+    const scopeUrl = self.registration.scope;
     event.respondWith(
-      fetch(req).catch(() => caches.match('/') || Response.error())
+      fetch(req).catch(() => caches.match(scopeUrl) || Response.error())
     );
     return;
   }
 
-  if (url.pathname.startsWith('/icons/') || url.pathname.startsWith('/thumbnails/')) {
+  if (url.pathname.includes('/icons/') || url.pathname.includes('/thumbnails/')) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

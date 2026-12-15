@@ -23,6 +23,7 @@ export function RemotePairingModal({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [staticMode, setStaticMode] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -30,10 +31,11 @@ export function RemotePairingModal({
     fetchRemoteInfo(roomCode)
       .then((info) => {
         if (!active) return;
+        setStaticMode(Boolean(info.staticMode));
         const urls =
           info.lanUrls.length > 0
             ? info.lanUrls
-            : [`${window.location.origin}/?remote=${encodeURIComponent(roomCode)}`];
+            : [`${window.location.origin}${import.meta.env.BASE_URL || '/'}?remote=${encodeURIComponent(roomCode)}`];
         setLanUrls(urls);
         setSelectedUrl(urls[0]);
       })
@@ -226,7 +228,9 @@ export function RemotePairingModal({
                 <span>Includes live scrolling trackpad, D-Pad, channels, volume & 2 Mbps booster</span>
               </div>
               <p>
-                Ensure Windows Firewall allows port 4173 on your local network if your phone cannot reach the address above.
+                {staticMode
+                  ? 'Phone-to-TV Wi-Fi relay requires running the local Node server (start.bat or npm start). Static web hosting runs browser-only playback.'
+                  : 'Ensure Windows Firewall allows port 4173 on your local network if your phone cannot reach the address above.'}
               </p>
             </div>
 

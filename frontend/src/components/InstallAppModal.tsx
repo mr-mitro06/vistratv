@@ -48,7 +48,7 @@ export function InstallAppModal({ onClose }: InstallAppModalProps) {
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <img
-              src="/icons/icon-192.png"
+              src={`${import.meta.env.BASE_URL}icons/icon-192.png`}
               alt="VISTRA TV icon"
               className="w-14 h-14 rounded-2xl border border-white/25 shadow-lg shrink-0"
             />
